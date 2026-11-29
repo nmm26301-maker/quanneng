@@ -57,9 +57,54 @@ public final class PlayerDisplaySmoke extends Instrumentation {
             ui(()->{for(int i=0;i<3;i++)a.findViewById(1315).performClick();});
             ui(()->{try{check((Float)call(a.findViewById(1000),"getZoom",new Class<?>[]{})==1f,"Zoom cycle must return to 1x");}catch(Exception e){throw new RuntimeException(e);}});
             screenshot(a,"player-portrait-fit");
+            player=verifyRecreation(a,false);
+            player=verifyRecreation(player,true);
             result.putString("stream","QUANNENG_PLAYER_DISPLAY_OK\n");finish(Activity.RESULT_OK,result);
         }catch(Throwable e){e.printStackTrace();result.putString("stream","QUANNENG_PLAYER_DISPLAY_FAILED: "+e+"\n");finish(Activity.RESULT_CANCELED,result);}
         finally{if(player!=null){final Activity a=player;ui(a::finish);}}
+    }
+    private Activity verifyRecreation(Activity before,boolean playing)throws Exception{
+        ui(()->{try{
+            Object v=before.findViewById(1000);
+            call(v,"setZoom",new Class<?>[]{float.class},3f);
+            call(v,"panBy",new Class<?>[]{float.class,float.class},60f,0f);
+            Object media=PrivateTestAccess.field(before,"media");
+            media.getClass().getMethod("setSpeed",float.class,float.class).invoke(media,1.5f,1f);
+            Field speed=before.getClass().getDeclaredField("selectedSpeed");speed.setAccessible(true);speed.setFloat(before,1.5f);
+            Field a=before.getClass().getDeclaredField("pointA"),b=before.getClass().getDeclaredField("pointB");
+            a.setAccessible(true);b.setAccessible(true);a.setLong(before,500000L);b.setLong(before,700000L);
+            Field loop=before.getClass().getDeclaredField("looping");loop.setAccessible(true);loop.setBoolean(before,true);
+            call(v,"seekTo",new Class<?>[]{int.class},600000);
+            call(v,playing?"start":"pause",new Class<?>[]{});
+        }catch(Exception e){throw new RuntimeException(e);}});
+        awaitPosition(before,600000);
+        AtomicReference<Float> oldPan=new AtomicReference<>();
+        ui(()->{try{oldPan.set((Float)call(before.findViewById(1000),"getPanXFraction",new Class<?>[]{}));}catch(Exception e){throw new RuntimeException(e);}});
+        ActivityMonitor monitor=addMonitor("app.quanneng.SystemPlayerActivity",null,false);
+        ui(before::recreate);
+        Activity restored=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);
+        check(restored!=null&&restored!=before,"Activity recreation did not produce a new player");
+        PrivateTestAccess.awaitUnlocked(this,restored);
+        long deadline=SystemClock.elapsedRealtime()+20000;AtomicBoolean decoded=new AtomicBoolean();
+        while(SystemClock.elapsedRealtime()<deadline){
+            ui(()->{try{decoded.set((Boolean)PrivateTestAccess.field(restored,"ready")&&(Integer)call(restored.findViewById(1000),"getCurrentPosition",new Class<?>[]{})>590000);}catch(Exception ignored){}});
+            if(decoded.get())break;SystemClock.sleep(100);
+        }
+        check(decoded.get(),"Recreated player did not decode near its saved position");
+        orientation(restored,Configuration.ORIENTATION_PORTRAIT);
+        ui(()->{try{
+            Object v=restored.findViewById(1000);
+            check((Boolean)PrivateTestAccess.field(restored,"fullscreen"),"Recreation lost full screen");
+            check((Boolean)PrivateTestAccess.field(restored,"portraitFullscreen"),"Recreation lost portrait choice");
+            check((Boolean)call(v,"isPlaying",new Class<?>[]{})==playing,"Recreation changed playing/paused state");
+            check(Math.abs((Float)call(v,"getZoom",new Class<?>[]{})-3f)<.01f,"Recreation lost zoom");
+            check(Math.abs((Float)call(v,"getPanXFraction",new Class<?>[]{})-oldPan.get())<.03f,"Recreation lost pan");
+            check((Float)PrivateTestAccess.field(restored,"selectedSpeed")==1.5f,"Recreation lost speed");
+            check((Long)PrivateTestAccess.field(restored,"pointA")==500000L&&(Long)PrivateTestAccess.field(restored,"pointB")==700000L&&(Boolean)PrivateTestAccess.field(restored,"looping"),"Recreation lost loop range");
+            int at=(Integer)call(v,"getCurrentPosition",new Class<?>[]{});check(at>=599000&&at<620000,"Recreation lost saved position: "+at);
+        }catch(Exception e){throw new RuntimeException(e);}});
+        report("Activity recreation preserved position, "+(playing?"playing":"paused")+", speed, zoom, pan, portrait full screen and A/B loop");
+        return restored;
     }
     private void verifyLandscapeTouchLock(Activity player)throws Exception{
         ui(()->{
