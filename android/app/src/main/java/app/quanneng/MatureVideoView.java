@@ -30,6 +30,8 @@ public final class MatureVideoView extends FrameLayout {
     private Uri uri;
     private String sourceMime;
     private float zoom=1f,panX,panY;
+    private float restoredPanX,restoredPanY;
+    private boolean restoreViewport;
     private String failureDetail="";
     private java.util.concurrent.Future<?> resolving;
     private static final java.util.concurrent.ExecutorService RESOLVER=java.util.concurrent.Executors.newFixedThreadPool(2);
@@ -89,6 +91,7 @@ public final class MatureVideoView extends FrameLayout {
     }
     private void fitVideo(){
         if(engine==null||engine.getVideoWidth()<=0||engine.getVideoHeight()<=0||getWidth()<=0||getHeight()<=0)return;
+        if(restoreViewport){panX=restoredPanX*getWidth();panY=restoredPanY*getHeight();restoreViewport=false;}
         float ratio=(float)engine.getVideoWidth()/engine.getVideoHeight();int width=getWidth(),height=Math.round(width/ratio);if(height>getHeight()){height=getHeight();width=Math.round(height*ratio);}width=Math.round(width*zoom);height=Math.round(height*zoom);
         FrameLayout.LayoutParams params=(FrameLayout.LayoutParams)surface.getLayoutParams();if(params.width!=width||params.height!=height){params.width=width;params.height=height;surface.setLayoutParams(params);}
         clampPan(width,height);surface.setTranslationX(panX);surface.setTranslationY(panY);
@@ -105,8 +108,16 @@ public final class MatureVideoView extends FrameLayout {
     public String streamingStatus(){boolean local=uri==null||!"https".equals(uri.getScheme())&&!"http".equals(uri.getScheme());return local?"本地视频 · 不消耗网络流量":"已提前缓冲 "+getBufferedAhead()/1000+" 秒 · "+(pipeline!=null&&pipeline.activeProfile==2?"省流量清晰度":"自动清晰度")+"\n"+(pipeline!=null&&pipeline.cacheEnabled?"边播边缓存 · 上限 " + PlaybackPipeline.cacheLimitSettingLabel(getContext()) + "":"当前来源不写入磁盘缓存");}
     public void seekTo(int position){if(engine!=null)engine.seekTo(position);}
     public float getZoom(){return zoom;}
+    public float getPanXFraction(){return restoreViewport?restoredPanX:panX/Math.max(1,getWidth());}
+    public float getPanYFraction(){return restoreViewport?restoredPanY:panY/Math.max(1,getHeight());}
+    public void restoreViewport(float value,float x,float y){
+        zoom=Float.isNaN(value)||Float.isInfinite(value)?1f:Math.max(1f,Math.min(4f,value));
+        restoredPanX=Float.isNaN(x)||Float.isInfinite(x)?0f:Math.max(-2f,Math.min(2f,x));
+        restoredPanY=Float.isNaN(y)||Float.isInfinite(y)?0f:Math.max(-2f,Math.min(2f,y));
+        restoreViewport=true;fitVideo();
+    }
     public void setZoom(float value){setZoomAt(value,getWidth()/2f,getHeight()/2f);}
-    public void setZoomAt(float value,float focusX,float focusY){if(Float.isNaN(value)||Float.isInfinite(value))return;float next=Math.max(1f,Math.min(4f,value));float ratio=next/zoom;panX=(focusX-getWidth()/2f)*(1-ratio)+panX*ratio;panY=(focusY-getHeight()/2f)*(1-ratio)+panY*ratio;zoom=next;if(zoom==1f){panX=0;panY=0;}fitVideo();}
+    public void setZoomAt(float value,float focusX,float focusY){if(Float.isNaN(value)||Float.isInfinite(value))return;restoreViewport=false;float next=Math.max(1f,Math.min(4f,value));float ratio=next/zoom;panX=(focusX-getWidth()/2f)*(1-ratio)+panX*ratio;panY=(focusY-getHeight()/2f)*(1-ratio)+panY*ratio;zoom=next;if(zoom==1f){panX=0;panY=0;}fitVideo();}
     public void panBy(float dx,float dy){if(zoom<=1f)return;panX+=dx;panY+=dy;fitVideo();}
     public void stopPlayback(){if(resolving!=null){resolving.cancel(true);resolving=null;}Engine previous=engine;engine=null;if(previous!=null){previous.release();post(previous::release);}}
     public void addSubtitle(Uri source,String mime){

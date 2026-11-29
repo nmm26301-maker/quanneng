@@ -69,6 +69,7 @@ public final class SystemPlayerActivity extends PrivateActivity {
     private long lastJumpAt=0;
     private long pointA=0,pointB=0;
     private boolean looping=false,ready=false,failed=false,foreground=false,fullscreen=false,scrubbing=false,chromeVisible=true,resumeOnForeground=false;
+    private Bundle pendingPlaybackState;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable hideControls=()->{AccessibilityManager a=(AccessibilityManager)getSystemService(ACCESSIBILITY_SERVICE);if(fullscreen&&getWindow().getDecorView().hasWindowFocus()&&ready&&video.isPlaying()&&!scrubbing&&(a==null||!a.isTouchExplorationEnabled()))setChrome(false);};
     private final Runnable hideJump=()->{final int epoch=feedbackEpoch;jumpFeedback.animate().cancel();if(PlayerUi.motionEnabled())jumpFeedback.animate().alpha(0).translationY(-dp(4)).setDuration(180).withEndAction(()->{if(epoch==feedbackEpoch)jumpFeedback.setVisibility(View.GONE);}).start();else jumpFeedback.setVisibility(View.GONE);};
@@ -82,7 +83,13 @@ public final class SystemPlayerActivity extends PrivateActivity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         jumpValues=JumpSteps.load(this);buildPlayer();configureMedia();if(Build.VERSION.SDK_INT>=33){backCallback=()->{if(touchLocked){lockedHint();return;}if(fullscreen)setFullscreen(false);else finish();};getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,backCallback);}
-        current=getIntent().getData();if(current==null){finish();return;}prepareEpisodes();whenUnlocked(()->{if(!restoreVault())load(current,true);});
+        current=getIntent().getData();if(current==null){finish();return;}
+        Bundle saved=state==null?null:state.getBundle("player-session");
+        if(saved!=null&&current.toString().equals(saved.getString("uri")))pendingPlaybackState=new Bundle(saved);
+        prepareEpisodes();whenUnlocked(()->{
+            if(pendingPlaybackState!=null){portraitFullscreen=pendingPlaybackState.getBoolean("portrait");rotateButton.setText(portraitFullscreen?"切换横屏":"切换竖屏");setFullscreen(pendingPlaybackState.getBoolean("fullscreen"));}
+            if(!restoreVault())load(current,true);
+        });
     }
     private void buildPlayer(){
         root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(PlayerUi.BG);setContentView(root);
@@ -173,8 +180,24 @@ public final class SystemPlayerActivity extends PrivateActivity {
     private void buildOverlayHeader(){overlayHeader=new LinearLayout(this);overlayHeader.setGravity(Gravity.CENTER_VERTICAL);overlayHeader.setPadding(dp(12),dp(4),dp(16),dp(4));overlayHeader.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xD9000000,0x00000000}));videoFrame.addView(overlayHeader,new FrameLayout.LayoutParams(-1,dp(64),Gravity.TOP));ImageButton back=PlayerUi.icon(this,"back","退出全屏",false);back.setId(1009);overlayHeader.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));back.setOnClickListener(v->setFullscreen(false));overlayTitle=PlayerUi.text(this,"",14,PlayerUi.TEXT);overlayTitle.setSingleLine();overlayTitle.setEllipsize(TextUtils.TruncateAt.END);overlayHeader.addView(overlayTitle,new LinearLayout.LayoutParams(0,-2,1));rotateButton=PlayerUi.chip(this,"切换竖屏");rotateButton.setId(1314);rotateButton.setBackground(PlayerUi.feedback(this,Color.TRANSPARENT,12));overlayHeader.addView(rotateButton,new LinearLayout.LayoutParams(dp(80),dp(48)));rotateButton.setOnClickListener(v->toggleFullscreenOrientation());zoomButton=PlayerUi.chip(this,"1.0×");zoomButton.setId(1315);zoomButton.setContentDescription("放大视频画面，当前 1.0 倍");zoomButton.setBackground(PlayerUi.feedback(this,Color.TRANSPARENT,12));overlayHeader.addView(zoomButton,new LinearLayout.LayoutParams(dp(52),dp(48)));zoomButton.setOnClickListener(v->cycleZoom());overlayClock=PlayerUi.text(this,"",14,PlayerUi.TEXT);overlayClock.setId(1313);overlayClock.setTypeface(Typeface.MONOSPACE);overlayClock.setPadding(dp(12),0,0,0);overlayClock.setGravity(Gravity.CENTER_VERTICAL);overlayClock.setContentDescription("当前时间");overlayHeader.addView(overlayClock,new LinearLayout.LayoutParams(-2,dp(48)));overlayHeader.setVisibility(View.GONE);}
     private void configureMedia(){
         video.setOnPreparedListener(mp->{media=(IjkExo2MediaPlayer)mp;ready=true;failed=false;loading.setVisibility(View.GONE);progress.setMax(Math.max(1,(int)((video.getDuration()+999L)/1000)));progress.setEnabled(video.getDuration()>0);setJumpsEnabled(video.getDuration()>0);playButton.setEnabled(true);screenLockButton.setEnabled(true);handler.removeCallbacks(tick);handler.post(tick);
-            int resume=getIntent().hasExtra("position")?getIntent().getIntExtra("position",0):PlaybackHistory.position(this,current.toString());if(!initialSeek&&resume>0&&resume<video.getDuration()-2000)seekExact(resume);initialSeek=true;applyRememberedSubtitle();
-            if(foreground)video.start();updatePlay();scheduleHide();
+            boolean firstPrepare=!initialSeek;
+            Bundle restored=firstPrepare?pendingPlaybackState:null;
+            int resume=restored!=null?restored.getInt("position"):getIntent().hasExtra("position")?getIntent().getIntExtra("position",0):PlaybackHistory.position(this,current.toString());
+            if(firstPrepare&&resume>0&&resume<video.getDuration()-(restored!=null?0:2000))seekExact(resume);
+            initialSeek=true;
+            if(restored!=null){
+                pendingPlaybackState=null;
+                float speed=restored.getFloat("speed",1f);
+                if(Float.isNaN(speed)||Float.isInfinite(speed))speed=1f;
+                selectedSpeed=Math.max(.5f,Math.min(3f,speed));media.setSpeed(selectedSpeed,1f);speedButton.setText(selectedSpeed+"×");
+                video.restoreViewport(restored.getFloat("zoom",1f),restored.getFloat("panX"),restored.getFloat("panY"));updateZoomLabels();
+                pointA=Math.max(0,Math.min(video.getDuration(),restored.getLong("a")));pointB=Math.max(0,Math.min(video.getDuration(),restored.getLong("b")));
+                looping=restored.getBoolean("loop")&&pointB>pointA;updatePoints();
+                boolean play=restored.getBoolean("playing");resumeOnForeground=play&&!foreground;
+                if(play&&foreground)video.start();else video.pause();
+                if(fullscreen&&restored.getBoolean("locked"))setTouchLocked(true);
+            }else if(firstPrepare){if(foreground)video.start();else resumeOnForeground=true;}
+            applyRememberedSubtitle();updatePlay();scheduleHide();
         });
         video.setOnCompletionListener(mp->{if(looping){seekExact((int)pointA);video.start();return;}next();setChrome(true);updatePlay();});
         video.setOnErrorListener((mp,what,extra)->{showFailure(what);return true;});
@@ -379,6 +402,18 @@ public final class SystemPlayerActivity extends PrivateActivity {
         }catch(Exception error){toast("字幕导入失败，请选择 UTF-8 的 SRT 或 VTT 文件");}
     }
     private void rememberPosition(){if(ready&&current!=null)PlaybackHistory.save(this,current.toString(),video.getCurrentPosition(),video.getDuration());}
+    @Override protected void onSaveInstanceState(Bundle state){
+        super.onSaveInstanceState(state);
+        Bundle saved=pendingPlaybackState==null?new Bundle():new Bundle(pendingPlaybackState);
+        if(current!=null&&ready){
+            saved.putString("uri",current.toString());saved.putInt("position",video.getCurrentPosition());
+            saved.putBoolean("playing",video.isPlaying()||resumeOnForeground);saved.putFloat("speed",selectedSpeed);
+            saved.putFloat("zoom",video.getZoom());saved.putFloat("panX",video.getPanXFraction());saved.putFloat("panY",video.getPanYFraction());
+            saved.putBoolean("fullscreen",fullscreen);saved.putBoolean("portrait",portraitFullscreen);saved.putBoolean("locked",touchLocked);
+            saved.putLong("a",pointA);saved.putLong("b",pointB);saved.putBoolean("loop",looping);
+        }
+        if(!saved.isEmpty())state.putBundle("player-session",saved);
+    }
     private void applyRememberedSubtitle(){
         video.setSubtitleSize(getSharedPreferences("subtitle-settings",0).getInt("size",20));if(!ready||current==null||activeSubtitle.isEmpty())return;
         final java.io.File source=new java.io.File(SubtitleStore.root(this),activeSubtitle);final long epoch=mediaEpoch;final String name=activeSubtitle;
