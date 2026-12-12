@@ -41,12 +41,17 @@ public final class FormatSmoke extends Instrumentation {
         while((line=in.readLine())!=null&&!line.isEmpty())if(line.toLowerCase(Locale.ROOT).startsWith("range:"))range=line.substring(6).trim();
         byte[] data;String type="application/octet-stream";
         if(path.equals("/quality.m3u8")){
-            data=("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=180000,RESOLUTION=160x90\n/low.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=320000,RESOLUTION=320x180\n/high.m3u8\n").getBytes(StandardCharsets.UTF_8);
+            data=("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH=180000,RESOLUTION=160x90,CODECS=\"avc1.42C01E\"\n/low.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=320000,RESOLUTION=320x180,CODECS=\"avc1.42C01E\"\n/high.m3u8\n").getBytes(StandardCharsets.UTF_8);
             type="application/vnd.apple.mpegurl";
         }
-        else if(path.contains("kind=hls")||path.equals("/no-range-hls")||path.equals("/low.m3u8")||path.equals("/high.m3u8")){
-            String segment=path.equals("/high.m3u8")?"/quality-320.ts":"/episode.ts";
-            data=("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:18\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:18.0,\n"+segment+"\n#EXT-X-ENDLIST\n").getBytes(StandardCharsets.UTF_8);type="video/mp4";
+        else if(path.equals("/low.m3u8")||path.equals("/high.m3u8")){
+            String variant=path.startsWith("/low")?"low":"high";
+            StringBuilder playlist=new StringBuilder("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-INDEPENDENT-SEGMENTS\n");
+            for(int i=0;i<3;i++)playlist.append("#EXTINF:6.0,\n/quality-").append(variant).append('-').append(i).append(".ts\n");
+            data=playlist.append("#EXT-X-ENDLIST\n").toString().getBytes(StandardCharsets.UTF_8);type="application/vnd.apple.mpegurl";
+        }
+        else if(path.contains("kind=hls")||path.equals("/no-range-hls")){
+            data=("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:18\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:18.0,\n/episode.ts\n#EXT-X-ENDLIST\n").getBytes(StandardCharsets.UTF_8);type="video/mp4";
         }
         else if(path.equals("/html.mp4")){data="<!doctype html><html><body>Source login page</body></html>".getBytes(StandardCharsets.UTF_8);type="video/mp4";}
         else{
