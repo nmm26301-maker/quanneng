@@ -12,6 +12,7 @@ import androidx.media3.datasource.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.SeekParameters;
+import androidx.media3.exoplayer.hls.HlsManifest;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import tv.danmaku.ijk.media.exo2.IjkExo2MediaPlayer;
 import tv.danmaku.ijk.media.player.IMediaPlayer;
@@ -27,6 +28,7 @@ public final class MatureVideoView extends FrameLayout {
     private final TextView subtitle;
     private Engine engine;
     private PlaybackPipeline pipeline;
+    private MediaItem playableItem;
     private Uri uri;
     private String sourceMime;
     private float zoom=1f,panX,panY;
@@ -57,7 +59,7 @@ public final class MatureVideoView extends FrameLayout {
     public void setSubtitleSize(int sp){subtitle.setTextSize(Math.max(16,Math.min(32,sp)));}
     public void setSourceMime(String mime){sourceMime=mime;}
     public void setVideoURI(Uri value,Map<String,String> requestHeaders){
-        stopPlayback();failureDetail="";uri=value;headers=new HashMap<>(requestHeaders);subtitle.setText("");
+        stopPlayback();playableItem=null;failureDetail="";uri=value;headers=new HashMap<>(requestHeaders);subtitle.setText("");
         final Engine player=new Engine(getContext());engine=player;
         player.setCache(false);player.setPreview(true);
         player.setLoadControl(PlaybackPipeline.loadControl(getContext(),"https".equals(value.getScheme())||"http".equals(value.getScheme())));
@@ -85,7 +87,7 @@ public final class MatureVideoView extends FrameLayout {
                     // A probe can be rejected by a Range/CDN policy; let Media3 report the real load error.
                 }
                 final MediaItem playable=resolved;
-                post(()->{if(engine!=player)return;sourceMime=playable.localConfiguration.mimeType;player.setMediaSource(selected.create(playable));player.prepareAsync();});
+                post(()->{if(engine!=player)return;playableItem=playable;sourceMime=playable.localConfiguration.mimeType;player.setMediaSource(selected.create(playable));player.prepareAsync();});
             });
         }catch(java.io.IOException e){if(error!=null)error.onError(player,-1004,0);}
     }
@@ -154,8 +156,22 @@ public final class MatureVideoView extends FrameLayout {
         if(active==null||pipeline==null)return;
         if(track==null)PlaybackPipeline.preferSourceQuality(getContext(),preferSource);
         TrackSelectionParameters.Builder parameters=PlaybackPipeline.videoQuality(getContext(),active.getTrackSelectionParameters().buildUpon(),pipeline.activeProfile,preferSource);
-        if(track!=null)parameters.setOverrideForType(new TrackSelectionOverride(track.group,track.index));
-        active.setTrackSelectionParameters(parameters.build());
+        if(track!=null){
+            parameters.setOverrideForType(new TrackSelectionOverride(track.group,track.index));
+            parameters.setViewportSize(track.format.width,track.format.height,true);
+            parameters.setMaxVideoSize(track.format.width,track.format.height);
+            parameters.setMinVideoSize(track.format.width,track.format.height);
+        }
+        TrackSelectionParameters selected=parameters.build();
+        if(selected.equals(active.getTrackSelectionParameters()))return;
+        boolean restartHls=track!=null&&active.getCurrentManifest() instanceof HlsManifest&&playableItem!=null;
+        active.setTrackSelectionParameters(selected);
+        if(restartHls){
+            // Nonstrict HLS reselection can reuse an old rendition's already queued segments.
+            long position=active.getCurrentPosition();
+            active.setMediaSource(pipeline.create(playableItem),position);
+            active.prepare();
+        }
     }
     public void seekTo(int position){if(engine!=null)engine.seekTo(position);}
     public float getZoom(){return zoom;}
@@ -177,6 +193,7 @@ public final class MatureVideoView extends FrameLayout {
         MediaItem.SubtitleConfiguration sub=new MediaItem.SubtitleConfiguration.Builder(source).setMimeType(mime).setLanguage("zh").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build();
         MediaItem.Builder item=new MediaItem.Builder().setUri(uri).setSubtitleConfigurations(Collections.singletonList(sub));if(sourceMime!=null&&!sourceMime.isEmpty())item.setMimeType(sourceMime);
         if(pipeline==null)return;
-        player.setMediaSource(pipeline.create(item.build()),position);player.prepare();player.setPlayWhenReady(play);
+        playableItem=item.build();
+        player.setMediaSource(pipeline.create(playableItem),position);player.prepare();player.setPlayWhenReady(play);
     }
 }

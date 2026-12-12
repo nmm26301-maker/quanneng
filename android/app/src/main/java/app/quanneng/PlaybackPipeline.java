@@ -139,7 +139,7 @@ final class PlaybackPipeline {
         return selector;
     }
     static TrackSelectionParameters.Builder videoQuality(Context context,TrackSelectionParameters.Builder parameters,int profile,boolean sourceQuality){
-        parameters.clearOverridesOfType(C.TRACK_TYPE_VIDEO).setMaxVideoSize(Integer.MAX_VALUE,Integer.MAX_VALUE).setMaxVideoBitrate(Integer.MAX_VALUE);
+        parameters.clearOverridesOfType(C.TRACK_TYPE_VIDEO).setMinVideoSize(0,0).setMaxVideoSize(Integer.MAX_VALUE,Integer.MAX_VALUE).setMaxVideoBitrate(Integer.MAX_VALUE);
         if(sourceQuality)return parameters.clearViewportSizeConstraints();
         parameters.setViewportSizeToPhysicalDisplaySize(context,true);
         if(profile==2)parameters.setMaxVideoSize(1280,720).setMaxVideoBitrate(1500000);

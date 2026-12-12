@@ -74,12 +74,12 @@ public final class PlayerDisplaySmoke extends Instrumentation {
             Field a=before.getClass().getDeclaredField("pointA"),b=before.getClass().getDeclaredField("pointB");
             a.setAccessible(true);b.setAccessible(true);a.setLong(before,500000L);b.setLong(before,700000L);
             Field loop=before.getClass().getDeclaredField("looping");loop.setAccessible(true);loop.setBoolean(before,true);
+            call(v,"pause",new Class<?>[]{});
             call(v,"seekTo",new Class<?>[]{int.class},600000);
-            call(v,playing?"start":"pause",new Class<?>[]{});
         }catch(Exception e){throw new RuntimeException(e);}});
         awaitPosition(before,600000);
         AtomicReference<Float> oldPan=new AtomicReference<>();
-        ui(()->{try{oldPan.set((Float)call(before.findViewById(1000),"getPanXFraction",new Class<?>[]{}));}catch(Exception e){throw new RuntimeException(e);}});
+        ui(()->{try{Object view=before.findViewById(1000);oldPan.set((Float)call(view,"getPanXFraction",new Class<?>[]{}));if(playing)call(view,"start",new Class<?>[]{});}catch(Exception e){throw new RuntimeException(e);}});
         ActivityMonitor monitor=addMonitor("app.quanneng.SystemPlayerActivity",null,false);
         ui(before::recreate);
         Activity restored=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);
