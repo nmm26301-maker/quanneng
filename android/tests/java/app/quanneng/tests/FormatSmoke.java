@@ -85,16 +85,30 @@ public final class FormatSmoke extends Instrumentation {
     private int chooseQuality(Activity player,String label)throws Exception{
         Method menu=player.getClass().getDeclaredMethod("chooseVideoQuality");menu.setAccessible(true);
         AtomicReference<Integer> position=new AtomicReference<>();
-        runOnMainSync(()->{try{Object v=player.findViewById(1000);position.set((Integer)v.getClass().getMethod("getCurrentPosition").invoke(v));menu.invoke(player);}catch(ReflectiveOperationException e){throw new RuntimeException(e);}});
-        long deadline=SystemClock.elapsedRealtime()+5000;
-        while(SystemClock.elapsedRealtime()<deadline){
-            android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
-            if(root!=null)for(android.view.accessibility.AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText(label)){
-                if(node.getText()!=null&&node.getText().toString().startsWith(label)&&node.isClickable()&&node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)){waitForIdleSync();return position.get();}
-            }
-            SystemClock.sleep(100);
-        }
-        throw new AssertionError("Quality option unavailable: "+label);
+        AtomicReference<Throwable> failure=new AtomicReference<>();
+        runOnMainSync(()->{
+            try{
+                Object video=player.findViewById(1000);
+                position.set((Integer)video.getClass().getMethod("getCurrentPosition").invoke(video));
+                menu.invoke(player);
+                List<?> dialogs=(List<?>)PrivateTestAccess.field(player,"transientDialogs");
+                Object window=dialogs.isEmpty()?null:((java.lang.ref.WeakReference<?>)dialogs.get(dialogs.size()-1)).get();
+                if(!(window instanceof AlertDialog)||!((AlertDialog)window).isShowing())throw new AssertionError("Quality menu did not open");
+                android.widget.ListView list=((AlertDialog)window).getListView();
+                android.widget.ListAdapter adapter=list.getAdapter();
+                ArrayList<String> options=new ArrayList<>();
+                for(int i=0;i<adapter.getCount();i++){
+                    String option=String.valueOf(adapter.getItem(i));options.add(option);
+                    if(option.startsWith(label)){
+                        if(!list.performItemClick(adapter.getView(i,null,list),i,adapter.getItemId(i)))throw new AssertionError("Quality choice did not respond: "+option);
+                        return;
+                    }
+                }
+                throw new AssertionError("Quality option unavailable: "+label+". Options: "+options);
+            }catch(Throwable error){failure.set(error);}
+        });
+        if(failure.get()!=null)throw new AssertionError(failure.get().getMessage(),failure.get());
+        return position.get();
     }
     private int awaitResolution(Activity player,String expected)throws Exception{
         long deadline=SystemClock.elapsedRealtime()+10000;
