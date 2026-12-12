@@ -105,7 +105,58 @@ public final class MatureVideoView extends FrameLayout {
     public int getBufferPercentage(){return engine==null?0:engine.getBufferedPercentage();}
     public long getBufferedAhead(){return engine==null||engine.player()==null?0:Math.max(0,engine.player().getBufferedPosition()-engine.player().getCurrentPosition());}
     public boolean isBuffering(){return engine!=null&&engine.player()!=null&&engine.player().getPlaybackState()==Player.STATE_BUFFERING;}
-    public String streamingStatus(){boolean local=uri==null||!"https".equals(uri.getScheme())&&!"http".equals(uri.getScheme());return local?"本地视频 · 不消耗网络流量":"已提前缓冲 "+getBufferedAhead()/1000+" 秒 · "+(pipeline!=null&&pipeline.activeProfile==2?"省流量清晰度":"自动清晰度")+"\n"+(pipeline!=null&&pipeline.cacheEnabled?"边播边缓存 · 上限 " + PlaybackPipeline.cacheLimitSettingLabel(getContext()) + "":"当前来源不写入磁盘缓存");}
+    private ExoPlayer player(){return engine==null?null:engine.player();}
+    String resolution(){
+        ExoPlayer active=player();
+        VideoSize size=active==null?VideoSize.UNKNOWN:active.getVideoSize();
+        return size.width>0&&size.height>0?size.width+" × "+size.height:"检测中";
+    }
+    public String streamingStatus(){
+        boolean local=uri==null||!"https".equals(uri.getScheme())&&!"http".equals(uri.getScheme());
+        String quality="当前画质 · "+resolution();
+        if(local)return quality+"\n本地视频 · 不消耗网络流量";
+        return quality+" · 已提前缓冲 "+getBufferedAhead()/1000+" 秒\n"+(pipeline!=null&&pipeline.cacheEnabled?"边播边缓存 · 上限 "+PlaybackPipeline.cacheLimitSettingLabel(getContext()):"当前来源不写入磁盘缓存");
+    }
+    static final class VideoTrack {
+        final TrackGroup group;
+        final int index;
+        final Format format;
+        VideoTrack(Tracks.Group tracks,int index){this.group=tracks.getMediaTrackGroup();this.index=index;format=tracks.getTrackFormat(index);}
+        String label(){
+            String resolution=format.width+" × "+format.height;
+            return format.bitrate>0?resolution+" · "+Math.round(format.bitrate/1000f)+" kb/s":resolution;
+        }
+    }
+    List<VideoTrack> videoTracks(){
+        ArrayList<VideoTrack> choices=new ArrayList<>();
+        ExoPlayer active=player();
+        if(active==null)return choices;
+        for(Tracks.Group group:active.getCurrentTracks().getGroups()){
+            if(group.getType()!=C.TRACK_TYPE_VIDEO)continue;
+            for(int i=0;i<group.length;i++){
+                Format format=group.getTrackFormat(i);
+                if(group.isTrackSupported(i)&&format.width>0&&format.height>0)choices.add(new VideoTrack(group,i));
+            }
+        }
+        choices.sort(Comparator.comparingLong((VideoTrack track)->(long)track.format.width*track.format.height)
+            .thenComparingInt(track->track.format.bitrate).reversed());
+        return choices;
+    }
+    TrackSelectionOverride videoOverride(){
+        ExoPlayer active=player();
+        if(active!=null)for(TrackSelectionOverride override:active.getTrackSelectionParameters().overrides.values()){
+            if(override.getType()==C.TRACK_TYPE_VIDEO)return override;
+        }
+        return null;
+    }
+    void selectVideoQuality(boolean preferSource,VideoTrack track){
+        ExoPlayer active=player();
+        if(active==null||pipeline==null)return;
+        if(track==null)PlaybackPipeline.preferSourceQuality(getContext(),preferSource);
+        TrackSelectionParameters.Builder parameters=PlaybackPipeline.videoQuality(getContext(),active.getTrackSelectionParameters().buildUpon(),pipeline.activeProfile,preferSource);
+        if(track!=null)parameters.setOverrideForType(new TrackSelectionOverride(track.group,track.index));
+        active.setTrackSelectionParameters(parameters.build());
+    }
     public void seekTo(int position){if(engine!=null)engine.seekTo(position);}
     public float getZoom(){return zoom;}
     public float getPanXFraction(){return restoreViewport?restoredPanX:panX/Math.max(1,getWidth());}

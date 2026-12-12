@@ -157,7 +157,7 @@ public final class SystemPlayerActivity extends PrivateActivity {
         detailScroll=new ScrollView(this);detailScroll.setId(1008);detailScroll.setFillViewport(false);root.addView(detailScroll,new LinearLayout.LayoutParams(-1,0,1));
         details=new LinearLayout(this);details.setOrientation(1);details.setPadding(dp(16),dp(20),dp(16),dp(24));detailScroll.addView(details);
         LinearLayout episodes=card("剧集","仅显示当前这一部剧的集数");episodeCard=episodes;episodeCard.setId(1824);episodeCard.setVisibility(View.GONE);episodeStatus=PlayerUi.text(this,"",13,PlayerUi.MUTED);episodeStatus.setId(1820);episodes.addView(episodeStatus);LinearLayout episodeActions=row(episodes);previousEpisode=PlayerUi.chip(this,"上一集");previousEpisode.setId(1821);addWeighted(episodeActions,previousEpisode,48);previousEpisode.setOnClickListener(v->switchEpisode(queue.indexOf(current.toString())-1,false));Button select=PlayerUi.chip(this,"选集列表");select.setId(1822);addWeighted(episodeActions,select,48);select.setOnClickListener(v->chooseEpisode());nextEpisode=PlayerUi.chip(this,"下一集");nextEpisode.setId(1823);addWeighted(episodeActions,nextEpisode,48);nextEpisode.setOnClickListener(v->switchEpisode(queue.indexOf(current.toString())+1,false));
-        LinearLayout streaming=card("流畅播放","提前缓冲、自动清晰度与本机缓存");streamingStatus=PlayerUi.text(this,"连接中…",13,PlayerUi.MUTED);streamingStatus.setId(1800);streamingStatus.setLineSpacing(dp(4),1);streaming.addView(streamingStatus);Button optimize=PlayerUi.chip(this,"播放优化与缓存");optimize.setId(1801);streaming.addView(optimize,new LinearLayout.LayoutParams(-1,dp(48)));optimize.setOnClickListener(v->chooseStreaming());
+        LinearLayout streaming=card("流畅播放","提前缓冲、画质与本机缓存");streamingStatus=PlayerUi.text(this,"连接中…",13,PlayerUi.MUTED);streamingStatus.setId(1800);streamingStatus.setLineSpacing(dp(4),1);streaming.addView(streamingStatus);Button optimize=PlayerUi.chip(this,"播放优化与缓存");optimize.setId(1801);streaming.addView(optimize,new LinearLayout.LayoutParams(-1,dp(48)));optimize.setOnClickListener(v->chooseStreaming());
         LinearLayout precise=card("精准跳转","按你的节奏，回看每一刻");
         TextView heading=(TextView)precise.getChildAt(0);precise.removeView(heading);LinearLayout headingRow=new LinearLayout(this);headingRow.setGravity(Gravity.CENTER_VERTICAL);headingRow.addView(heading,new LinearLayout.LayoutParams(0,dp(48),1));Button settings=PlayerUi.chip(this,"设置时间");settings.setId(1151);settings.setOnClickListener(v->chooseJumpSteps());headingRow.addView(settings,new LinearLayout.LayoutParams(dp(96),dp(48)));precise.addView(headingRow,0);
         for(int row=0;row<2;row++){LinearLayout skips=row(precise);for(int column=0;column<2;column++){int index=row*2+column;addWeighted(skips,makeJumpButton(index,false,1100+index),64);}}
@@ -380,17 +380,37 @@ public final class SystemPlayerActivity extends PrivateActivity {
             .setPositiveButton("下一集",(d,w)->switchEpisode(selected+1,false)).setNegativeButton("上一集",(d,w)->switchEpisode(selected-1,false)).setNeutralButton("连播："+(getIntent().getBooleanExtra("autoNext",true)?"开":"关"),(d,w)->{boolean enabled=!getIntent().getBooleanExtra("autoNext",true);getIntent().putExtra("autoNext",enabled);getSharedPreferences("episodes",0).edit().putBoolean("autoNext",enabled).apply();updateEpisodes();}).create();
         episodeDialog=dialog;dialog.setOnShowListener(d->{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(selected+1<queue.size());dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(selected>0);});dialog.show();
     }
-    private void chooseSpeed(){if(!ready||media==null)return;String[] labels={"0.5 倍速","0.75 倍速","1.0 倍速","1.25 倍速","1.5 倍速","2.0 倍速","3.0 倍速","播放优化与缓存…"};float[] values={.5f,.75f,1f,1.25f,1.5f,2f,3f};new PrivateDialogBuilder(this).setTitle("播放速度").setItems(labels,(d,i)->{if(i==values.length){chooseStreaming();return;}try{boolean wasPlaying=video.isPlaying();media.setSpeed(values[i],1f);selectedSpeed=values[i];if(!wasPlaying)video.pause();speedButton.setText(values[i]+"×");setChrome(true);}catch(RuntimeException e){toast("此格式不支持所选速度");}}).show();}
+    private void chooseSpeed(){if(!ready||media==null)return;String[] labels={"0.5 倍速","0.75 倍速","1.0 倍速","1.25 倍速","1.5 倍速","2.0 倍速","3.0 倍速","画质…","播放优化与缓存…"};float[] values={.5f,.75f,1f,1.25f,1.5f,2f,3f};new PrivateDialogBuilder(this).setTitle("播放速度").setItems(labels,(d,i)->{if(i==values.length){chooseVideoQuality();return;}if(i==values.length+1){chooseStreaming();return;}try{boolean wasPlaying=video.isPlaying();media.setSpeed(values[i],1f);selectedSpeed=values[i];if(!wasPlaying)video.pause();speedButton.setText(values[i]+"×");setChrome(true);}catch(RuntimeException e){toast("此格式不支持所选速度");}}).show();}
+    private void chooseVideoQuality(){
+        if(!ready){toast("请等待视频加载");return;}
+        List<MatureVideoView.VideoTrack> tracks=video.videoTracks();
+        androidx.media3.common.TrackSelectionOverride override=video.videoOverride();
+        String[] labels=new String[2+(tracks.size()>1?tracks.size():0)];
+        labels[0]="自动 · 根据网速和屏幕调整";
+        labels[1]="原画优先 · 保留自动降档";
+        int checked=PlaybackPipeline.preferSourceQuality(this)?1:0;
+        for(int i=2;i<labels.length;i++){
+            MatureVideoView.VideoTrack track=tracks.get(i-2);labels[i]=track.label();
+            if(override!=null&&override.mediaTrackGroup.equals(track.group)&&override.trackIndices.contains(track.index))checked=i;
+        }
+        long epoch=mediaEpoch;
+        new PrivateDialogBuilder(this).setTitle("画质 · 当前 "+video.resolution()).setSingleChoiceItems(labels,checked,(dialog,choice)->{
+            dialog.dismiss();
+            if(epoch!=mediaEpoch||!ready)return;
+            video.selectVideoQuality(choice==1,choice<2?null:tracks.get(choice-2));setChrome(true);
+        }).setNegativeButton("取消",null).show();
+    }
     private void chooseStreaming(){
-        String[] choices={"千倍加速实验模式："+(PlaybackPipeline.ultraAccelerationEnabled(this)?"开启":"关闭"),"网络双倍加速："+(PlaybackPipeline.networkAccelerationEnabled(this)?"开启":"关闭"),"策略："+PlaybackPipeline.PROFILES[PlaybackPipeline.profile(this)],"缓存上限："+PlaybackPipeline.cacheLimitSettingLabel(this),"边播边缓存："+(PlaybackPipeline.cacheSelected(this)?"开启":"关闭"),"清理视频缓存（已用 "+PlaybackPipeline.cacheBytes(this)/1024/1024+" MB）"};
+        String[] choices={"画质 · 当前 "+video.resolution(),"深度预缓冲："+(PlaybackPipeline.ultraAccelerationEnabled(this)?"开启":"关闭"),"快速起播与恢复："+(PlaybackPipeline.networkAccelerationEnabled(this)?"开启":"关闭"),"策略："+PlaybackPipeline.PROFILES[PlaybackPipeline.profile(this)],"缓存上限："+PlaybackPipeline.cacheLimitSettingLabel(this),"边播边缓存："+(PlaybackPipeline.cacheSelected(this)?"开启":"关闭"),"清理视频缓存（已用 "+PlaybackPipeline.cacheBytes(this)/1024/1024+" MB）"};
         new PrivateDialogBuilder(this).setTitle("播放优化与缓存").setItems(choices,(d,i)->{
-            if(i==0){PlaybackPipeline.ultraAccelerationEnabled(this,!PlaybackPipeline.ultraAccelerationEnabled(this));toast("千倍加速实验模式已保存，下次打开视频生效");}
-            else if(i==1){PlaybackPipeline.networkAccelerationEnabled(this,!PlaybackPipeline.networkAccelerationEnabled(this));toast("网络加速设置已保存");}
-            else if(i==2)new PrivateDialogBuilder(this).setTitle("新策略在下次打开视频时生效").setSingleChoiceItems(PlaybackPipeline.PROFILES,PlaybackPipeline.profile(this),(choice,p)->{PlaybackPipeline.profile(this,p);choice.dismiss();toast("播放策略已保存，下次打开视频生效");}).setNegativeButton("取消",null).show();
-            else if(i==3)new PrivateDialogBuilder(this).setTitle("选择缓存上限").setSingleChoiceItems(PlaybackPipeline.CACHE_LIMIT_LABELS,PlaybackPipeline.cacheLimitChoice(this),(choice,v)->{PlaybackPipeline.cacheLimitChoice(this,v);choice.dismiss();toast("缓存上限已保存");}).setNegativeButton("取消",null).show();
-            else if(i==4){PlaybackPipeline.cacheSelected(this,!PlaybackPipeline.cacheSelected(this));toast("缓存设置已保存");}
+            if(i==0)chooseVideoQuality();
+            else if(i==1){PlaybackPipeline.ultraAccelerationEnabled(this,!PlaybackPipeline.ultraAccelerationEnabled(this));toast("深度预缓冲已保存，下次打开视频生效");}
+            else if(i==2){PlaybackPipeline.networkAccelerationEnabled(this,!PlaybackPipeline.networkAccelerationEnabled(this));toast("起播与恢复设置已保存，下次打开视频生效");}
+            else if(i==3)new PrivateDialogBuilder(this).setTitle("新策略在下次打开视频时生效").setSingleChoiceItems(PlaybackPipeline.PROFILES,PlaybackPipeline.profile(this),(choice,p)->{PlaybackPipeline.profile(this,p);choice.dismiss();toast("播放策略已保存，下次打开视频生效");}).setNegativeButton("取消",null).show();
+            else if(i==4)new PrivateDialogBuilder(this).setTitle("选择缓存上限").setSingleChoiceItems(PlaybackPipeline.CACHE_LIMIT_LABELS,PlaybackPipeline.cacheLimitChoice(this),(choice,v)->{PlaybackPipeline.cacheLimitChoice(this,v);choice.dismiss();toast("缓存上限已保存");}).setNegativeButton("取消",null).show();
+            else if(i==5){PlaybackPipeline.cacheSelected(this,!PlaybackPipeline.cacheSelected(this));toast("缓存设置已保存");}
             else vaultIo.execute(()->{try{PlaybackPipeline.clearCache(this);runOnUiThread(()->whenUnlocked(()->toast("视频缓存已清理")));}catch(java.io.IOException e){runOnUiThread(()->whenUnlocked(()->toast("缓存正忙，请稍后重试")));}});
-        }).setPositiveButton("完成",null).setNeutralButton("功能说明",(d,w)->new PrivateDialogBuilder(this).setTitle("缓冲与缓存").setMessage("默认流畅优先，尽量提前缓冲至 120 秒，受网速、视频码率与内存上限影响。\n自动清晰度需要视频源提供多档画质，普通 MP4 无法凭空降码率。\n公共 HTTPS 视频边播边缓存，最多 3 GB，可选 512 MB、1 GB、2 GB、3 GB，自动清理旧片段；系统也可能回收缓存。登录来源、NAS、本地和保险箱视频不写入此缓存。\n直播清单每次从源站刷新，缓存不等于完整下载。弱网自动重试，失效地址仍需重新获取。").setPositiveButton("知道了",null).show()).show();
+        }).setPositiveButton("完成",null).setNeutralButton("功能说明",(d,w)->new PrivateDialogBuilder(this).setTitle("缓冲与缓存").setMessage("快速起播与恢复会按网络条件调整开播等待。深度预缓冲受网速、码率和内存限制。\n原画优先可使用片源提供的更高画质，带宽不足时仍会自动降档。单画质视频保留片源分辨率。\n网络媒体缓存最多 3 GB，系统可回收。本地文件和保险箱不写入网络缓存。直播清单每次刷新，缓存不等于完整下载。").setPositiveButton("知道了",null).show()).show();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);whenUnlocked(()->handleSubtitleResult(request,result,data));

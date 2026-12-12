@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Format;
+import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.util.Util;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.*;
@@ -69,6 +70,8 @@ final class PlaybackPipeline {
     static boolean ultraAccelerationEnabled(Context c){return prefs(c).getBoolean("ultra-acceleration",false);}
     static void ultraAccelerationEnabled(Context c,boolean value){prefs(c).edit().putBoolean("ultra-acceleration",value).apply();}
     static void networkAccelerationEnabled(Context c,boolean value){prefs(c).edit().putBoolean("network-acceleration",value).apply();}
+    static boolean preferSourceQuality(Context c){return prefs(c).getBoolean("prefer-source-quality",false);}
+    static void preferSourceQuality(Context c,boolean value){prefs(c).edit().putBoolean("prefer-source-quality",value).apply();}
     static int cacheLimitChoice(Context c){return Math.max(0,Math.min(3,prefs(c).getInt("cache-limit-choice",3)));}
     static void cacheLimitChoice(Context c,int value){prefs(c).edit().putInt("cache-limit-choice",Math.max(0,Math.min(3,value))).apply();}
     static String cacheLimitSettingLabel(Context c){return CACHE_LIMIT_LABELS[cacheLimitChoice(c)];}
@@ -106,18 +109,41 @@ final class PlaybackPipeline {
     static synchronized void clearCache(Context c)throws IOException{SimpleCache store=cache(c);for(String key:new HashSet<>(store.getKeys()))store.removeResource(key);}
     static DefaultLoadControl loadControl(Context c,boolean network){
         if(!network)return new DefaultLoadControl();
-        int p=profile(c),min=p==1?30000:15000,max=p==1?120000:60000;
-        if(ultraAccelerationEnabled(c)){min=120000;max=600000;}else if(networkAccelerationEnabled(c)){ConnectivityManager cm=(ConnectivityManager)c.getSystemService(Context.CONNECTIVITY_SERVICE);Network active=cm==null?null:cm.getActiveNetwork();NetworkCapabilities caps=cm==null||active==null?null:cm.getNetworkCapabilities(active);int kbps=caps==null?0:caps.getLinkDownstreamBandwidthKbps();max=kbps>=8000?90000:kbps>=2000?150000:240000;min=Math.min(min,max/3);}
+        ConnectivityManager connectivity=c.getSystemService(ConnectivityManager.class);
+        Network active=connectivity==null?null:connectivity.getActiveNetwork();
+        NetworkCapabilities caps=active==null?null:connectivity.getNetworkCapabilities(active);
+        int kbps=caps==null?0:caps.getLinkDownstreamBandwidthKbps();
+        boolean unmetered=caps!=null&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
         ActivityManager manager=(ActivityManager)c.getSystemService(Context.ACTIVITY_SERVICE);
-        int memory=manager!=null&&manager.isLowRamDevice()?32:64;
-        return new DefaultLoadControl.Builder().setBufferDurationsMs(min,max,2500,8000)
+        boolean lowMemory=manager!=null&&manager.isLowRamDevice();
+        int[] buffers=bufferDurations(profile(c),networkAccelerationEnabled(c),ultraAccelerationEnabled(c),kbps,unmetered);
+        int memory=lowMemory?32:unmetered&&preferSourceQuality(c)?96:64;
+        return new DefaultLoadControl.Builder().setBufferDurationsMs(buffers[0],buffers[1],buffers[2],buffers[3])
             .setTargetBufferBytes(memory*1024*1024).setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(10000,true).build();
     }
+    static int[] bufferDurations(int profile,boolean accelerate,boolean deepBuffer,int kbps,boolean unmetered){
+        int min=profile==1?30000:15000,max=profile==1?120000:60000;
+        int startup=2500,rebuffer=8000;
+        if(accelerate||deepBuffer){
+            startup=kbps>=8000?1200:2000;
+            rebuffer=kbps>=8000?3500:5500;
+            if(profile!=2&&unmetered)max=kbps>=8000?max:Math.max(max,180000);
+        }
+        if(deepBuffer){min=120000;max=600000;}
+        return new int[]{min,max,startup,rebuffer};
+    }
     static DefaultTrackSelector trackSelector(Context c){
         DefaultTrackSelector selector=new DefaultTrackSelector(c);
-        if(profile(c)==2)selector.setParameters(selector.buildUponParameters().setMaxVideoSize(1280,720).setMaxVideoBitrate(1500000));
+        selector.setParameters(videoQuality(c,selector.buildUponParameters(),profile(c),preferSourceQuality(c)).build());
         return selector;
+    }
+    static TrackSelectionParameters.Builder videoQuality(Context context,TrackSelectionParameters.Builder parameters,int profile,boolean sourceQuality){
+        parameters.clearOverridesOfType(C.TRACK_TYPE_VIDEO).setMaxVideoSize(Integer.MAX_VALUE,Integer.MAX_VALUE).setMaxVideoBitrate(Integer.MAX_VALUE);
+        if(sourceQuality)return parameters.clearViewportSizeConstraints();
+        parameters.setViewportSizeToPhysicalDisplaySize(context,true);
+        if(profile==2)parameters.setMaxVideoSize(1280,720).setMaxVideoBitrate(1500000);
+        return parameters;
     }
     static final class RetryPolicy extends DefaultLoadErrorHandlingPolicy {
         RetryPolicy(){super(6);}
