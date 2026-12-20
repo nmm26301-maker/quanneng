@@ -177,7 +177,17 @@ public final class MatureVideoView extends FrameLayout {
         return keys;
     }
     private MediaItem selectedItem(){
-        return pinnedKeys.isEmpty()?playableItem:playableItem.buildUpon().setStreamKeys(pinnedKeys).build();
+        if(pinnedKeys.isEmpty())return playableItem;
+        // A self-contained VOD rendition can be loaded directly. Keep the master
+        // for alternate renditions, playlist variables, captions, and session keys.
+        if(master!=null&&pinnedKeys.size()==1&&master.audios.isEmpty()&&master.videos.isEmpty()
+                &&master.subtitles.isEmpty()&&master.closedCaptions.isEmpty()&&master.muxedCaptionFormats==null
+                &&master.muxedAudioFormat==null&&master.variableDefinitions.isEmpty()&&master.sessionKeyDrmInitData.isEmpty()){
+            Uri rendition=master.variants.get(pinnedKeys.get(0).streamIndex).url;
+            if("https".equalsIgnoreCase(rendition.getScheme())||"http".equalsIgnoreCase(rendition.getScheme()))
+                return playableItem.buildUpon().setUri(rendition).setMimeType(MimeTypes.APPLICATION_M3U8).build();
+        }
+        return playableItem.buildUpon().setStreamKeys(pinnedKeys).build();
     }
     void selectVideoQuality(boolean preferSource,VideoTrack track){
         ExoPlayer active=player();
@@ -210,11 +220,15 @@ public final class MatureVideoView extends FrameLayout {
             pinnedKeys=keys;
         }
         long position=active.getCurrentPosition();
-        active.setTrackSelectionParameters(selected);
         if(reload){
+            boolean play=active.getPlayWhenReady();
+            active.stop();
+            active.clearMediaItems();
+            active.setTrackSelectionParameters(selected);
             active.setMediaSource(pipeline.create(selectedItem()),position);
             active.prepare();
-        }
+            active.setPlayWhenReady(play);
+        }else active.setTrackSelectionParameters(selected);
     }
     public void seekTo(int position){if(engine!=null)engine.seekTo(position);}
     public float getZoom(){return zoom;}

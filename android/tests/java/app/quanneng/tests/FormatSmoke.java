@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Real HTTP, production source factory and decoder: signed extensionless / wrong MIME endpoints. */
 public final class FormatSmoke extends Instrumentation {
+    private final List<String> qualityRequests=new CopyOnWriteArrayList<>();
     private ServerSocket server;private ExecutorService workers=Executors.newCachedThreadPool();private String base;
     @Override public void onCreate(Bundle args){super.onCreate(args);start();}
     @Override public void onStart(){
@@ -40,6 +41,7 @@ public final class FormatSmoke extends Instrumentation {
         client.setSoTimeout(8000);BufferedReader in=new BufferedReader(new InputStreamReader(client.getInputStream(),StandardCharsets.US_ASCII));String first=in.readLine();if(first==null)return;String path=first.split(" ")[1],range=null,line;
         while((line=in.readLine())!=null&&!line.isEmpty())if(line.toLowerCase(Locale.ROOT).startsWith("range:"))range=line.substring(6).trim();
         byte[] data;String type="application/octet-stream";
+        if(path.startsWith("/quality")||path.equals("/low.m3u8")||path.equals("/high.m3u8"))qualityRequests.add(path);
         if(path.equals("/quality.m3u8")){
             data=("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH=180000,RESOLUTION=160x90,CODECS=\"avc1.42C01E\"\n/low.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=320000,RESOLUTION=320x180,CODECS=\"avc1.42C01E\"\n/high.m3u8\n").getBytes(StandardCharsets.UTF_8);
             type="application/vnd.apple.mpegurl";
@@ -128,7 +130,7 @@ public final class FormatSmoke extends Instrumentation {
             if(time.get()>200&&(expected==null?actual.get().contains("×"):expected.equals(actual.get())))return time.get();
             SystemClock.sleep(100);
         }
-        throw new AssertionError("Expected resolution "+expected+", decoded "+actual.get());
+        throw new AssertionError("Expected resolution "+expected+", decoded "+actual.get()+", time="+time.get()+", requests="+qualityRequests);
     }
     private Activity open(String path)throws Exception{Intent i=new Intent().setComponent(new ComponentName("app.quanneng.next","app.quanneng.SystemPlayerActivity")).setData(Uri.parse(base+path)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);Activity a=startActivitySync(i);PrivateTestAccess.awaitUnlocked(this,a);return a;}
     private Object field(Activity a,String name)throws Exception{Field f=a.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(a);}
