@@ -68,3 +68,14 @@ test('same-page source changes reset the active session without a page reload',(
  assert.equal(activations.at(-1).session,'2');
  assert.equal(f.messages.filter(x=>x.kind==='source').at(-1).url,'https://media.example/episode-2.mp4');
 });
+
+test('a selected extensionless blob keeps the detected video type without a Content-Type header',async()=>{
+ const f=fixture();
+ f.events.pointerdown({isTrusted:true});
+ const selected=await f.fetch('https://media.example/stream?id=chosen','','0000ftypisom');
+ const src=f.context.URL.createObjectURL(await selected.blob());
+ f.events.play({target:f.video(src)});
+ const source=f.messages.find(m=>m.kind==='source');
+ assert.equal(source.url,'https://media.example/stream?id=chosen');
+ assert.equal(source.mime,'video/mp4');
+});

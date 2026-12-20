@@ -35,7 +35,12 @@
     return !mediaPath.test(url) || !normalized || normalized === 'application/octet-stream' || normalized === 'binary/octet-stream' || normalized === 'text/plain';
   }
   function inspectResponse(result, info) {
-    const fallback = () => response(info.url, info.type);
+    // The blob URL and the response observer share this exact metadata object.
+    const finish = detected => {
+      if (detected) info.type = detected;
+      response(info.url, info.type);
+    };
+    const fallback = () => finish('');
     if (!needsSniff(info.url, info.type) || !result?.clone) { fallback(); return; }
     try {
       const clone = result.clone();
@@ -44,10 +49,10 @@
         reader.read().then(part => {
           const detected = part?.value ? sniffBytes(part.value) : '';
           try { reader.cancel(); } catch {}
-          response(info.url, detected || info.type);
+          finish(detected);
         }, fallback);
       } else {
-        clone.arrayBuffer().then(bytes => response(info.url, sniffBytes(bytes) || info.type), fallback);
+        clone.arrayBuffer().then(bytes => finish(sniffBytes(bytes)), fallback);
       }
     } catch { fallback(); }
   }
@@ -111,7 +116,11 @@
         if (!result.ok) return;
         const info = {url: result.url, type: result.headers.get('Content-Type') || ''};inspectResponse(result, info);
         const blob = result.blob;
-        result.blob = function(...values) {return blob.apply(this, values).then(value => {blobs.set(value, info);return value;});};
+        result.blob = function(...values) {return blob.apply(this, values).then(value => {
+          if (!info.type && value.type) info.type = value.type;
+          blobs.set(value, info);
+          return value;
+        });};
       }, () => {}).catch(() => {});
       return pending;
     };
