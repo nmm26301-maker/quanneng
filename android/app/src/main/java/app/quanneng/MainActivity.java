@@ -132,18 +132,34 @@ public final class MainActivity extends PrivateActivity {
     private boolean externalPackageAllowed(String packageName) {
         return packageName != null && EXTERNAL_VIDEO_PACKAGES.contains(packageName);
     }
-    private boolean externalAppInstalled(String packageName) {
-        if (!externalPackageAllowed(packageName)) return false;
-        return getPackageManager().getLaunchIntentForPackage(packageName) != null;
+    private void publishExternalApps() {
+        if (!trusted()) return;
+        JSONObject apps = new JSONObject();
+        for (String name : EXTERNAL_VIDEO_PACKAGES) {
+            try { apps.put(name, getPackageManager().getLaunchIntentForPackage(name) != null); }
+            catch (RuntimeException | JSONException ignored) { /* Keep an unknown state for this shortcut. */ }
+        }
+        web.evaluateJavascript("window.dispatchEvent(new CustomEvent('quanneng-apps',{detail:" + apps + "}))", null);
     }
     private void launchExternalApp(String packageName, String url) {
         if (!trusted() || !externalPackageAllowed(packageName) || !isHttps(url)) return;
         try {
             Intent launch = getPackageManager().getLaunchIntentForPackage(packageName);
-            if (launch == null) { openBrowser(url); return; }
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(launch);
-        } catch (RuntimeException error) {
+            if (launch != null) {
+                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            }
+        } catch (RuntimeException ignored) { /* Some launchers restrict package queries. */ }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                getPackageManager().getLaunchIntentSenderForPackage(packageName)
+                    .sendIntent(this, 0, null, null, null);
+            } else {
+                startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setPackage(packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            }
+        } catch (IntentSender.SendIntentException | RuntimeException unavailable) {
+            toast("无法启动应用，请检查是否已安装并启用，正在打开官网");
             openBrowser(url);
         }
     }
@@ -248,7 +264,7 @@ public final class MainActivity extends PrivateActivity {
         if(imported!=null)imported.close();
         web.removeJavascriptInterface("Quanneng"); web.destroy(); super.onDestroy();
     }
-    @Override protected void onPrivateUnlocked(){foreground=true;if(web!=null){web.onResume();deliverPendingUrl();deliverBrowserRecords();deliverJumpSteps(null);}}
+    @Override protected void onPrivateUnlocked(){foreground=true;if(web!=null){web.onResume();publishExternalApps();deliverPendingUrl();deliverBrowserRecords();deliverJumpSteps(null);}}
     @Override protected void onPrivateLocked(){foreground=false;if(web!=null)web.evaluateJavascript("document.querySelectorAll('video').forEach(v=>v.pause())",null);}
     private void deliverJumpSteps(String error){deliverJumpSteps(error,null);}
     private void deliverJumpSteps(String error,String requestId){if(web==null||web.getUrl()==null||!web.getUrl().startsWith(ORIGIN))return;try{JSONObject data=new JSONObject();data.put("values",JumpSteps.json(this));if(error!=null)data.put("error",error);if(requestId!=null)data.put("requestId",requestId);web.evaluateJavascript("window.dispatchEvent(new CustomEvent('quanneng-jumps',{detail:"+data.toString()+"}))",null);}catch(JSONException ignored){}}
@@ -260,8 +276,8 @@ public final class MainActivity extends PrivateActivity {
         @JavascriptInterface public void openSecuritySettings(){runOnUiThread(()->{if(trusted())changePrivatePassword();});}
         @JavascriptInterface public void lockApp(){runOnUiThread(()->{if(trusted())lockPrivateApp();});}
         @JavascriptInterface public void frontendReady() { runOnUiThread(()->{deliverPendingUrl();if(trusted()){deliverJumpSteps(null);deliverBrowserRecords();}}); }
-        @JavascriptInterface public boolean isExternalAppInstalled(String packageName) {
-            return trusted() && externalAppInstalled(packageName);
+        @JavascriptInterface public void refreshExternalApps() {
+            runOnUiThread(MainActivity.this::publishExternalApps);
         }
         @JavascriptInterface public void openExternalApp(String packageName, String url) {
             runOnUiThread(()->launchExternalApp(packageName, url));

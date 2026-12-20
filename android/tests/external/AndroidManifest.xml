@@ -1,0 +1,12 @@
+<!-- Empty emulator-only launcher, never included in a build artifact. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tv.danmaku.bili">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <application android:hasCode="false" android:label="Launcher test fixture">
+        <activity android:name="android.app.Activity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

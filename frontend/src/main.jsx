@@ -21,9 +21,9 @@ function App(){
  const switchTab=next=>{history.replaceState(null,'','#'+next);setTab(next);requestAnimationFrame(()=>main.current?.focus({preventScroll:true}));};
  const tabs=[['player','播放器',FilmStrip],['external','外接应用',ArrowUpRight],['bookmarks','网址收藏',BookmarkSimple],['features','功能中心',Stack]];
  return <div className="app-frame"><header className="topbar"><a href="#player" onClick={e=>{e.preventDefault();switchTab('player');}} className="brand"><img className="brand-app-icon" src="./quanneng-icon.jpg" alt=""/><span>全能新版<span className="brand-caption">QUANNENG</span></span></a><nav className="desktop-nav" aria-label="主导航">{tabs.map(([id,label,I])=><button key={id} aria-current={tab===id?'page':undefined} className={tab===id?'active':''} onClick={()=>switchTab(id)}><I {...iconProps}/>{label}</button>)}</nav><div className="flex items-center gap-1"><IconButton label="设置备用私人密码" onClick={()=>native()?.openSecuritySettings?.()}><Key {...iconProps}/></IconButton><IconButton label="立即锁定" onClick={()=>native()?.lockApp?.()}><LockKey {...iconProps}/></IconButton></div></header>
- <main ref={main} tabIndex={-1} className="main-content"><div hidden={tab!=='player'}><Player active={tab==='player'} notify={notify} shared={shared}/></div><div hidden={tab!=='bookmarks'}><Bookmarks notify={notify}/></div><div hidden={tab!=='external'}><ExternalApps notify={notify}/></div><div hidden={tab!=='features'}><Features notify={notify} openPlayer={()=>switchTab("player")}/></div></main>
+ <main ref={main} tabIndex={-1} className="main-content"><div hidden={tab!=='player'}><Player active={tab==='player'} notify={notify} shared={shared}/></div><div hidden={tab!=='bookmarks'}><Bookmarks notify={notify}/></div><div hidden={tab!=='external'}><ExternalApps active={tab==='external'} notify={notify}/></div><div hidden={tab!=='features'}><Features notify={notify} openPlayer={()=>switchTab("player")}/></div></main>
  <nav className="bottom-nav" aria-label="主导航">{tabs.map(([id,label,I])=><button key={id} aria-current={tab===id?'page':undefined} onClick={()=>switchTab(id)} className={tab===id?'active':''}><I size={24} weight={tab===id?'fill':'regular'} aria-hidden="true"/><span>{label}</span></button>)}</nav>
- <div className={'toast '+(notice?'visible':'')} role="status" aria-live="polite">{notice}</div><footer className="footer"><span>全能 · 随心播放</span><span>与旧版并存 · 本机数据独立 · v0.5.8</span></footer></div>;
+ <div className={'toast '+(notice?'visible':'')} role="status" aria-live="polite">{notice}</div><footer className="footer"><span>全能 · 随心播放</span><span>与旧版并存 · 本机数据独立 · v0.5.36</span></footer></div>;
 }
 
 function Features({notify,openPlayer}){
@@ -43,11 +43,19 @@ const externalApps = Object.freeze([
  {short:'网',name:'百度网盘',packageName:'com.baidu.netdisk',url:'https://pan.baidu.com/',detail:'打开百度网盘客户端，访问自己的文件与视频。'},
  {short:'西',name:'西瓜视频',packageName:'com.ss.android.article.video',url:'https://www.ixigua.com/',detail:'打开西瓜视频客户端，继续观看视频内容。'}
 ]);
-function ExternalApps({notify}){
+function ExternalApps({active,notify}){
  const [installed,setInstalled]=useState({});
- useEffect(()=>{const state={};for(const app of externalApps){try{state[app.packageName]=native()?.isExternalAppInstalled?.(app.packageName)===true;}catch{state[app.packageName]=false;}}setInstalled(state);},[]);
+ useEffect(()=>{
+  if(!active)return;
+  const refresh=()=>native()?.refreshExternalApps?.();
+  const receive=event=>setInstalled(event.detail);
+  window.addEventListener('quanneng-apps',receive);
+  window.addEventListener('focus',refresh);
+  refresh();
+  return ()=>{window.removeEventListener('quanneng-apps',receive);window.removeEventListener('focus',refresh);};
+ },[active]);
  function open(app){try{if(native()?.openExternalApp)native().openExternalApp(app.packageName,app.url);else window.open(app.url,'_blank','noopener,noreferrer');}catch{notify('暂时无法打开该应用，请确认手机已安装');}}
- return <div className="external-page"><section className="page-heading"><div><span className="eyebrow">YOUR VIDEO APPS</span><h1>外接应用，<span>随时切换。</span></h1><p className="muted">直接打开手机里已安装的视频应用，播放、账号和内容都由原应用负责。</p></div></section><section className="external-intro panel"><div className="external-intro-mark"><ArrowUpRight {...iconProps}/></div><div><span className="eyebrow">APP SHORTCUTS</span><h2>把不同平台，放在同一个入口。</h2><p>全能只负责打开应用，不读取其它应用的私有缓存，也不替代它们的登录、会员和播放功能。</p></div></section><div className="external-grid">{externalApps.map((app,index)=><article className="external-card" key={app.packageName}><div className="external-card-top"><span className="external-app-mark">{app.short}</span><span className="external-number">{String(index+1).padStart(2,'0')}</span></div><div className="external-card-copy"><h2>{app.name}</h2><p>{app.detail}</p></div><div className="external-card-bottom"><span className={'external-status '+(installed[app.packageName]?'installed':'')}>{installed[app.packageName]?'已安装':'打开网页'}</span><button className="button-secondary" onClick={()=>open(app)}><ArrowUpRight {...iconProps}/>打开应用</button></div></article>)}</div><p className="external-disclaimer"><ShieldCheck size={19} aria-hidden="true"/>未安装的应用会打开对应官方网站；安装、登录、会员权限和内容播放均由对应应用处理。</p></div>;
+ return <div className="external-page"><section className="page-heading"><div><span className="eyebrow">YOUR VIDEO APPS</span><h1>外接应用，<span>随时切换。</span></h1><p className="muted">直接打开手机里已安装的视频应用，播放、账号和内容都由原应用负责。</p></div></section><section className="external-intro panel"><div className="external-intro-mark"><ArrowUpRight {...iconProps}/></div><div><span className="eyebrow">APP SHORTCUTS</span><h2>把不同平台，放在同一个入口。</h2><p>全能只负责打开应用，不读取其它应用的私有缓存，也不替代它们的登录、会员和播放功能。</p></div></section><div className="external-grid">{externalApps.map((app,index)=><article className="external-card" key={app.packageName} onClick={()=>open(app)}><div className="external-card-top"><span className="external-app-mark">{app.short}</span><span className="external-number">{String(index+1).padStart(2,'0')}</span></div><div className="external-card-copy"><h2>{app.name}</h2><p>{app.detail}</p></div><div className="external-card-bottom"><span className={'external-status '+(installed[app.packageName]?'installed':'')}>{installed[app.packageName]?'已安装':installed[app.packageName]===false?'未检测到':'应用快捷方式'}</span><button className="button-secondary" aria-label={`打开${app.name}`}><ArrowUpRight {...iconProps}/>打开应用</button></div></article>)}</div><p className="external-disclaimer"><ShieldCheck size={19} aria-hidden="true"/>未安装的应用会打开对应官方网站；安装、登录、会员权限和内容播放均由对应应用处理。</p></div>;
 }
 
 function Bookmarks({notify}){
