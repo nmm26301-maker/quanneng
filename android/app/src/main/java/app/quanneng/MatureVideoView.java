@@ -158,17 +158,23 @@ public final class MatureVideoView extends FrameLayout {
         return null;
     }
     private List<StreamKey> variantKeys(HlsMultivariantPlaylist playlist,VideoTrack track){
-        if(track==null||playlist==null||track.format.id==null)return Collections.emptyList();
+        if(track==null||playlist==null)return Collections.emptyList();
+        // Media3's HlsRedundantGroup.GroupKey strips the manifest id. Keep all
+        // mirrors of the chosen rendition, plus separate audio and text tracks.
+        Format selected=track.format;
+        List<StreamKey> keys=new ArrayList<>();
         for(int i=0;i<playlist.variants.size();i++){
             Format variant=playlist.variants.get(i).format;
-            if(!track.format.id.equals(variant.id))continue;
-            List<StreamKey> keys=new ArrayList<>();
+            if(variant.width!=selected.width||variant.height!=selected.height)continue;
+            if(selected.bitrate>0&&variant.bitrate>0&&variant.bitrate!=selected.bitrate)continue;
+            if(selected.frameRate>0&&variant.frameRate>0&&variant.frameRate!=selected.frameRate)continue;
+            if(selected.codecs!=null&&variant.codecs!=null&&!variant.codecs.contains(selected.codecs))continue;
             keys.add(new StreamKey(0,HlsMultivariantPlaylist.GROUP_INDEX_VARIANT,i));
-            for(int j=0;j<playlist.audios.size();j++)keys.add(new StreamKey(0,HlsMultivariantPlaylist.GROUP_INDEX_AUDIO,j));
-            for(int j=0;j<playlist.subtitles.size();j++)keys.add(new StreamKey(0,HlsMultivariantPlaylist.GROUP_INDEX_SUBTITLE,j));
-            return keys;
         }
-        return Collections.emptyList();
+        if(keys.isEmpty())return Collections.emptyList();
+        for(int j=0;j<playlist.audios.size();j++)keys.add(new StreamKey(0,HlsMultivariantPlaylist.GROUP_INDEX_AUDIO,j));
+        for(int j=0;j<playlist.subtitles.size();j++)keys.add(new StreamKey(0,HlsMultivariantPlaylist.GROUP_INDEX_SUBTITLE,j));
+        return keys;
     }
     private MediaItem selectedItem(){
         return pinnedKeys.isEmpty()?playableItem:playableItem.buildUpon().setStreamKeys(pinnedKeys).build();
