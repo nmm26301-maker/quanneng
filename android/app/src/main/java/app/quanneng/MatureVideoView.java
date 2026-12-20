@@ -13,6 +13,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.SeekParameters;
 import androidx.media3.exoplayer.hls.HlsManifest;
+import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import tv.danmaku.ijk.media.exo2.IjkExo2MediaPlayer;
 import tv.danmaku.ijk.media.player.IMediaPlayer;
@@ -29,6 +30,10 @@ public final class MatureVideoView extends FrameLayout {
     private Engine engine;
     private PlaybackPipeline pipeline;
     private MediaItem playableItem;
+    // Retain the complete VOD menu while Media3 exposes only a pinned variant.
+    private HlsMultivariantPlaylist master;
+    private List<VideoTrack> originalTracks;
+    private List<StreamKey> pinnedKeys=Collections.emptyList();
     private Uri uri;
     private String sourceMime;
     private float zoom=1f,panX,panY;
@@ -59,7 +64,7 @@ public final class MatureVideoView extends FrameLayout {
     public void setSubtitleSize(int sp){subtitle.setTextSize(Math.max(16,Math.min(32,sp)));}
     public void setSourceMime(String mime){sourceMime=mime;}
     public void setVideoURI(Uri value,Map<String,String> requestHeaders){
-        stopPlayback();playableItem=null;failureDetail="";uri=value;headers=new HashMap<>(requestHeaders);subtitle.setText("");
+        stopPlayback();playableItem=null;master=null;originalTracks=null;pinnedKeys=Collections.emptyList();failureDetail="";uri=value;headers=new HashMap<>(requestHeaders);subtitle.setText("");
         final Engine player=new Engine(getContext());engine=player;
         player.setCache(false);player.setPreview(true);
         player.setLoadControl(PlaybackPipeline.loadControl(getContext(),"https".equals(value.getScheme())||"http".equals(value.getScheme())));
@@ -130,6 +135,7 @@ public final class MatureVideoView extends FrameLayout {
         }
     }
     List<VideoTrack> videoTracks(){
+        if(originalTracks!=null)return originalTracks;
         ArrayList<VideoTrack> choices=new ArrayList<>();
         ExoPlayer active=player();
         if(active==null)return choices;
@@ -151,6 +157,22 @@ public final class MatureVideoView extends FrameLayout {
         }
         return null;
     }
+    private List<StreamKey> variantKeys(HlsMultivariantPlaylist playlist,VideoTrack track){
+        if(track==null||playlist==null||track.format.id==null)return Collections.emptyList();
+        for(int i=0;i<playlist.variants.size();i++){
+            Format variant=playlist.variants.get(i).format;
+            if(!track.format.id.equals(variant.id))continue;
+            List<StreamKey> keys=new ArrayList<>();
+            keys.add(new StreamKey(0,HlsMultivariantPlaylist.GROUP_INDEX_VARIANT,i));
+            for(int j=0;j<playlist.audios.size();j++)keys.add(new StreamKey(0,HlsMultivariantPlaylist.GROUP_INDEX_AUDIO,j));
+            for(int j=0;j<playlist.subtitles.size();j++)keys.add(new StreamKey(0,HlsMultivariantPlaylist.GROUP_INDEX_SUBTITLE,j));
+            return keys;
+        }
+        return Collections.emptyList();
+    }
+    private MediaItem selectedItem(){
+        return pinnedKeys.isEmpty()?playableItem:playableItem.buildUpon().setStreamKeys(pinnedKeys).build();
+    }
     void selectVideoQuality(boolean preferSource,VideoTrack track){
         ExoPlayer active=player();
         if(active==null||pipeline==null)return;
@@ -164,12 +186,27 @@ public final class MatureVideoView extends FrameLayout {
         }
         TrackSelectionParameters selected=parameters.build();
         if(selected.equals(active.getTrackSelectionParameters()))return;
-        boolean restartHls=track!=null&&active.getCurrentManifest() instanceof HlsManifest&&playableItem!=null;
+        HlsMultivariantPlaylist playlist=master;
+        Object manifest=active.getCurrentManifest();
+        if(playlist==null&&manifest instanceof HlsManifest&&!active.isCurrentMediaItemLive()){
+            playlist=((HlsManifest)manifest).multivariantPlaylist;
+        }
+        List<StreamKey> keys=variantKeys(playlist,track);
+        boolean reload=playableItem!=null&&!keys.equals(pinnedKeys);
+        if(reload){
+            if(!keys.isEmpty()&&originalTracks==null){
+                originalTracks=videoTracks();
+                master=playlist;
+            }else if(keys.isEmpty()){
+                originalTracks=null;
+                master=null;
+            }
+            pinnedKeys=keys;
+        }
+        long position=active.getCurrentPosition();
         active.setTrackSelectionParameters(selected);
-        if(restartHls){
-            // Nonstrict HLS reselection can reuse an old rendition's already queued segments.
-            long position=active.getCurrentPosition();
-            active.setMediaSource(pipeline.create(playableItem),position);
+        if(reload){
+            active.setMediaSource(pipeline.create(selectedItem()),position);
             active.prepare();
         }
     }
@@ -194,6 +231,6 @@ public final class MatureVideoView extends FrameLayout {
         MediaItem.Builder item=new MediaItem.Builder().setUri(uri).setSubtitleConfigurations(Collections.singletonList(sub));if(sourceMime!=null&&!sourceMime.isEmpty())item.setMimeType(sourceMime);
         if(pipeline==null)return;
         playableItem=item.build();
-        player.setMediaSource(pipeline.create(playableItem),position);player.prepare();player.setPlayWhenReady(play);
+        player.setMediaSource(pipeline.create(selectedItem()),position);player.prepare();player.setPlayWhenReady(play);
     }
 }

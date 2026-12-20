@@ -76,10 +76,13 @@ public final class FormatSmoke extends Instrumentation {
         try{
             awaitResolution(player,null);
             long epoch=(Long)field(player,"mediaEpoch");
-            int before=chooseQuality(player,"160 × 90");awaitResolution(player,"160 × 90");
+            int before=chooseQuality(player,"160 × 90");
+            report("Manual low variant keys: "+PrivateTestAccess.field(player.findViewById(1000),"pinnedKeys"));
+            awaitResolution(player,"160 × 90");
             chooseQuality(player,"320 × 180");int after=awaitResolution(player,"320 × 180");
             if((Long)field(player,"mediaEpoch")!=epoch||after<before-1000)throw new AssertionError("Changing quality restarted the video");
             chooseQuality(player,"原画优先");
+            if(!((List<?>)PrivateTestAccess.field(player.findViewById(1000),"pinnedKeys")).isEmpty())throw new AssertionError("Adaptive menu retained a pinned variant");
             SharedPreferences streaming=getTargetContext().getSharedPreferences("streaming",0);
             if(!streaming.getBoolean("prefer-source-quality",false))throw new AssertionError("Source-quality preference was not saved");
             chooseQuality(player,"自动 ·");
